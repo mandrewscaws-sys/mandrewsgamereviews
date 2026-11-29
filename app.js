@@ -46,7 +46,7 @@
   let area = 'menu';        // 'menu', 'games' or 'friends'
 
   // The status line belongs to whichever area is on screen.
-  const statuses = { games: '', friends: '', movies: '', finance: '' };
+  const statuses = { games: '', friends: '', movies: '', finance: '', christmas: '' };
   function setStatus(text, which) {
     which = which || 'games';
     statuses[which] = text;
@@ -531,7 +531,7 @@
         xmasRows.push(entry); xmasBox.append(row);
       };
       S.xmasStores.forEach(addXmasRow);
-      const compareUrl = text(S.xmasCompareUrl, { placeholder: 'Comparison site search address with {q+}' });
+      const xmasTab = text(S.xmasSheetTab), xmasUrl = text(S.xmasSheetUrl, { placeholder: 'optional - Publish-to-web CSV link for this tab' });
       const financeUrl = text(S.financeUrl, { placeholder: 'https://script.google.com/macros/s/.../exec' }), financeKey = text(S.financeKey);
       const pinLength = el('input', { type: 'number', min: 4, max: 8, step: 1, value: S.financePinLength });
       const idleSecs = el('input', { type: 'number', min: 15, max: 1800, step: 15, value: S.financeIdleSeconds });
@@ -611,11 +611,12 @@
           f('Rating colours (out of 100)', movieColours.node),
           el('div', { class: 'sethead' }, 'Christmas Food'),
           el('div', { style: { gridColumn: '1 / -1' } }, xmasBox,
-            el('div', { class: 'hint' }, 'Put {q} where the search words go ({q+} puts a + between words). To fix or add a shop: search on its website, copy the address from your browser, and swap your search words for {q}.'),
+            el('div', { class: 'hint' }, 'Shop names must match the Shop column in your sheet (the loyalty card is shown on your shopping plan). The web address is kept for later and needs {q} in it.'),
             el('div', { style: { marginTop: '6px', display: 'flex', gap: '8px', flexWrap: 'wrap' } },
               el('button', { onclick: () => addXmasRow({ name: '', url: '', card: '' }) }, 'Add a shop'),
               el('button', { onclick: () => { xmasBox.replaceChildren(); xmasRows.length = 0; G.DEFAULTS.xmasStores.forEach(addXmasRow); } }, 'Reset shops'))),
-          f('Comparison site', compareUrl, 'A button next to your results. Leave blank to hide it.'),
+          f('Christmas tab name', xmasTab, 'The tab at the bottom of your sheet with your Christmas Food prices.'),
+          f('Christmas tab link (optional)', xmasUrl, 'Only needed if some prices or pack sizes show up missing: in Google Sheets use File > Share > Publish to web, pick the Christmas Food tab, choose CSV, and paste the link here.'),
           el('div', { class: 'sethead' }, 'Finances (stays on this device only)'),
           f('Finance helper address', financeUrl), f('Finance secret key', financeKey),
           f('PIN length', pinLength, 'How many digits your PIN has (4 or more). Your PIN is typed each time and is never saved on this phone.'),
@@ -665,7 +666,7 @@
             addUrl: addUrl.value.trim(), addKey: addKey.value.trim(),
             friendsUrl: friendsUrl.value.trim(), friendsKey: friendsKey.value.trim(),
             financeUrl: financeUrl.value.trim(), financeKey: financeKey.value.trim(),
-            xmasStores: readXmas(), xmasCompareUrl: compareUrl.value.trim(),
+            xmasStores: readXmas(), xmasSheetTab: xmasTab.value.trim() || 'Christmas Food', xmasSheetUrl: xmasUrl.value.trim(),
             financePinLength: Number(pinLength.value), financeIdleSeconds: Number(idleSecs.value),
             friendColours: { green: cGreen.value, amber: cAmber.value, red: cRed.value },
             defaultGreenDays: Number(defGreen.value), defaultAmberDays: Number(defAmber.value),
@@ -683,7 +684,8 @@
           if (![next.defaultGreenDays, next.defaultAmberDays].every(n => Number.isInteger(n) && n >= 0) || next.defaultAmberDays < next.defaultGreenDays)
             throw new Error('For new friends, green and amber should be whole numbers of days, with amber the same as green or more.');
           const sheetChanged = G.sheetCsvUrl(next) !== G.sheetCsvUrl(S);
-          S = next; saveSettings(); closeOverlay(); finish(sheetChanged);
+          const xmasChanged = next.xmasSheetTab !== S.xmasSheetTab || next.xmasSheetUrl !== S.xmasSheetUrl;
+          S = next; saveSettings(); closeOverlay(); finish(sheetChanged); if (xmasChanged && window.Christmas) window.Christmas.refresh(false);
         } catch (e) { error.textContent = e.message; }
       }
     }, 'settings');
@@ -738,6 +740,8 @@
         ? [['\u21BB', () => Friends.refresh(true), 'Refresh'], ['\uFF0B Add friend', () => Friends.addFriend()], ['\u2699', openSettings, 'Settings']]
       : area === 'finance'
         ? [['\u21BB', () => Finance.refresh(true), 'Refresh'], ['\uD83D\uDD12 Lock', () => Finance.lock(), 'Lock now'], ['\u2699', openSettings, 'Settings']]
+      : area === 'christmas'
+        ? [['\u21BB', () => window.Christmas.refresh(true), 'Refresh from the sheet'], ['\u2699', openSettings, 'Settings']]
         : [['\u2699', openSettings, 'Settings']];
     $('#buttons').replaceChildren(...buttons.map(([label, handler, title]) => el('button', { onclick: handler, title: title || '' }, label)));
   }

@@ -37,9 +37,11 @@
       { name: 'M&S',        url: 'https://www.marksandspencer.com/search?searchTerm={q}',          card: 'Sparks',            color: '#a3a3a3' },
       { name: 'Aldi',       url: 'https://www.google.com/search?q=site%3Aaldi.co.uk+{q+}',         card: '',                  color: '#00aadb' },
       { name: 'Lidl',       url: 'https://www.google.com/search?q=site%3Alidl.co.uk+{q+}',         card: 'Lidl Plus',         color: '#0050aa' },
+      { name: 'Waitrose',   url: 'https://www.google.com/search?q=site%3Awaitrose.com+{q+}',       card: 'myWaitrose',        color: '#5a8f29' },
       { name: 'Co-op',      url: 'https://www.google.com/search?q=site%3Acoop.co.uk+{q+}',         card: 'Co-op membership',  color: '#00b1eb' },
     ],
-    xmasCompareUrl: 'https://www.trolley.co.uk/search/?q={q+}',
+    xmasSheetTab: 'Christmas Food',     // the tab that holds your Christmas Food prices
+    xmasSheetUrl: '',                   // optional: a 'Publish to web' CSV link for that tab (see Settings)
     menuFolder: 'menu',                 // optional pictures for the menu tiles (Game Reviews.png, Friends.png)
     friendsUrl: '',                     // the Friends helper web address (kept on this device only)
     friendsKey: '',                     // the Friends secret key (kept on this device only)
