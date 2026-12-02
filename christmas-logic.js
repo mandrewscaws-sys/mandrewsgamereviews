@@ -124,7 +124,7 @@
     for (const l of lines) {
       const qty = Math.max(0, Math.floor(l.qty || 0));
       if (!qty) continue;
-      const rec = { p: l.p, qty, paid: 0, regular: (l.p.was != null ? l.p.was : l.p.price) * qty, viaType: l.viaType || 0 };
+      const rec = { p: l.p, qty, paid: 0, regular: (l.p.was != null ? l.p.was : l.p.price) * qty, via: l.via || [], viaType: (l.via || []).length };
       recs.push(rec);
       const key = poolKey(l.p);
       if (!key) { rec.paid = l.p.price * qty; continue; }
@@ -165,28 +165,41 @@
     return all.sort(compareValue);
   }
 
-  function addLine(lines, p, qty, viaType) {
+  function addLine(lines, p, qty, viaKey) {
     const found = lines.find(l => l.p.id === p.id);
-    if (found) { found.qty += qty; found.viaType = (found.viaType || 0) + (viaType || 0); } else lines.push({ p, qty, viaType: viaType || 0 });
+    if (found) { found.qty += qty; if (viaKey) found.via.push(viaKey); } else lines.push({ p, qty, via: viaKey ? [viaKey] : [] });
   }
 
-  // items: { productId: qty }   types: { 'Spring rolls': qty }
-  function makePlan(products, items, types) {
+  // items: { productId: qty }            must-haves - always in the final list
+  // types: { 'Spring rolls': qty }       "add the whole type" - the app picks the best-value pack
+  // any:   { 'Mozzarella sticks': { ids: { productId: 1 }, qty } }   "any of these" - the app picks the best `qty` of the ones you ticked
+  function makePlan(products, items, types, any) {
     const byId = new Map(products.map(p => [p.id, p]));
     const fixed = [], missing = [], unfilled = [], slots = [];
-    for (const [id, qty] of Object.entries(items || {})) { const p = byId.get(id); if (p) addLine(fixed, p, qty, 0); else missing.push(id); }
+    for (const [id, qty] of Object.entries(items || {})) { const p = byId.get(id); if (p) addLine(fixed, p, qty, null); else missing.push(id); }
     for (const [type, qty] of Object.entries(types || {})) {
       const cands = candidatesFor(products, type);
       if (!cands.length) { unfilled.push(type); continue; }
-      for (let i = 0; i < qty; i++) slots.push({ type, cands });
+      for (let i = 0; i < qty; i++) slots.push({ key: 'type:' + type, cands, distinct: false });
+    }
+    for (const [type, g] of Object.entries(any || {})) {
+      const cands = Object.keys(g.ids || {}).map(id => byId.get(id)).filter(Boolean).sort(compareValue);
+      if (!cands.length) { unfilled.push(type); continue; }
+      for (let i = 0; i < Math.max(1, g.qty || 1); i++) slots.push({ key: 'any:' + type, cands, distinct: cands.length >= (g.qty || 1) });
     }
     const build = assign => {
-      const lines = fixed.map(l => ({ p: l.p, qty: l.qty, viaType: l.viaType }));
-      assign.forEach(p => addLine(lines, p, 1, 1));
+      const lines = fixed.map(l => ({ p: l.p, qty: l.qty, via: l.via.slice() }));
+      assign.forEach((p, i) => addLine(lines, p, 1, slots[i].key));
       return lines;
     };
+    // "any of these" asks for different options, so one product can't fill two of its slots (when there are enough to choose from)
+    const allowed = assign => assign.every((p, i) => !slots[i].distinct || assign.every((q, j) => j === i || q !== p || slots[j].key !== slots[i].key));
     const objective = assign => { const lines = build(assign); return priceBasket(lines).total + new Set(lines.map(l => l.p.shop)).size * 0.001; };
-    const assign = slots.map(s => s.cands[0]);
+    const assign = [];
+    slots.forEach((s, i) => {
+      const free = s.cands.find(c => !s.distinct || !assign.some((q, j) => q === c && slots[j].key === s.key));
+      assign.push(free || s.cands[0]);
+    });
     for (let pass = 0; pass < 8; pass++) {
       let changed = false;
       for (let i = 0; i < slots.length; i++) {
@@ -194,6 +207,7 @@
         for (const c of slots[i].cands) {
           if (c === assign[i]) continue;
           const trial = assign.slice(); trial[i] = c;
+          if (!allowed(trial)) continue;
           const o = objective(trial);
           if (o < bestObj - 1e-9) { best = c; bestObj = o; }
         }
@@ -201,6 +215,7 @@
       }
       if (!changed) break;
     }
+    const assignments = slots.map((s, i) => ({ key: s.key, p: assign[i] }));
     const lines = build(assign);
     const priced = priceBasket(lines);
 
@@ -226,7 +241,7 @@
     }
     const out = [...shops.values()].map(s => Object.assign(s, { total: round2(s.total), regular: round2(s.regular), saved: round2(s.regular - s.total) }))
       .sort((a, b) => b.lines.length - a.lines.length || a.shop.localeCompare(b.shop));
-    return { shops: out, total: priced.total, regular: priced.regular, saved: priced.saved, unfilled, missing };
+    return { shops: out, total: priced.total, regular: priced.regular, saved: priced.saved, unfilled, missing, assignments };
   }
 
   const api = { parsePrice, parsePack, parseDeal, parseProducts, compareValue, priceBasket, candidatesFor, makePlan, poolKey, multi, dealPackPrice, unitOf, round2 };

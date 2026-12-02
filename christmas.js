@@ -16,7 +16,7 @@
   const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { A.toast("Couldn't save - this device's storage is full."); } };
 
   let products = [], types = [], loaded = false, lastText = null, lastFetch = 0;
-  let picks = load(PICKS, { items: {}, types: {} });
+  let picks = load(PICKS, { items: {}, types: {}, any: {} });
   let bought = load(BOUGHT, { ids: {} });
   let V = load(VIEW, { tab: 'browse', type: null, section: 'All', offers: false, sort: 'Best value', find: '' });
   const persistPicks = () => save(PICKS, picks), persistView = () => save(VIEW, V);
@@ -73,18 +73,29 @@
   const dealChip = p => p.deal.kind && p.deal.kind !== 'note' ? el('span', { class: 'xm-deal' + (X.multi(p.deal) ? ' multi' : '') }, p.deal.text) : null;
   const stepper = (qty, onchange) => el('div', { class: 'xm-step' },
     el('button', { 'aria-label': 'One less', onclick: () => onchange(qty - 1) }, '\u2212'), el('b', {}, String(qty)), el('button', { 'aria-label': 'One more', onclick: () => onchange(qty + 1) }, '+'));
-  const pickCount = () => Object.keys(picks.items).length + Object.keys(picks.types).length;
+  const pickCount = () => Object.keys(picks.items).length + Object.keys(picks.types).length + Object.keys(picks.any).length;
   const byId = id => products.find(p => p.id === id);
 
   function setItem(id, qty) { if (qty > 0) picks.items[id] = Math.min(qty, 99); else delete picks.items[id]; persistPicks(); render(); }
   function setType(type, qty) { if (qty > 0) picks.types[type] = Math.min(qty, 99); else delete picks.types[type]; persistPicks(); render(); }
+  // "Any of these": one group per type; the app picks the best `qty` of the ticked options
+  const modeOf = p => picks.items[p.id] ? 'must' : (picks.any[p.type] && picks.any[p.type].ids[p.id]) ? 'any' : '';
+  function setMode(p, mode) {
+    delete picks.items[p.id];
+    const g = picks.any[p.type];
+    if (g) { delete g.ids[p.id]; if (!Object.keys(g.ids).length) delete picks.any[p.type]; }
+    if (mode === 'must') picks.items[p.id] = 1;
+    if (mode === 'any') { const grp = picks.any[p.type] || (picks.any[p.type] = { ids: {}, qty: 1 }); grp.ids[p.id] = 1; }
+    persistPicks(); render();
+  }
+  function setAnyQty(type, qty) { if (picks.any[type]) { picks.any[type].qty = Math.max(1, Math.min(99, qty)); persistPicks(); render(); } }
   const go = (tab, keepScroll) => { V.tab = tab; persistView(); render(); if (!keepScroll) window.scrollTo(0, 0); };
 
   // ------------------------------------------------------------------ the screen
   function render() {
     const root = box();
     root.replaceChildren();
-    const plan = loaded && pickCount() ? X.makePlan(products, picks.items, picks.types) : null;
+    const plan = loaded && pickCount() ? X.makePlan(products, picks.items, picks.types, picks.any) : null;
     const tab = (key, label, extra) => el('button', { class: 'xm-tab' + (V.tab === key ? ' on' : ''), onclick: () => go(key) }, label, extra ? el('small', {}, extra) : null);
     root.append(el('div', { class: 'xm-tabs' }, tab('browse', 'Browse'), tab('list', 'My list', pickCount() ? String(pickCount()) : ''), tab('plan', 'Plan', plan ? money(plan.total) : '')));
     if (!loaded) { root.append(el('div', { class: 'xm-empty' }, 'Loading your Christmas Food tab...', el('div', { class: 'meta' }, 'If this stays here, check the sheet link and the tab name in Settings.'))); return; }
@@ -147,34 +158,46 @@
       el('h3', {}, type),
       qty ? el('div', { class: 'xm-trow' }, el('span', {}, 'Best shop chosen for me:'), stepper(qty, n => setType(type, n)))
         : el('button', { class: 'primary', onclick: () => setType(type, 1) }, '\uFF0B Add whole type (app picks the best)'));
+    const grp = picks.any[type];
+    const anyRow = grp ? el('div', { class: 'xm-trow xm-anyrow' }, el('span', {}, `Any of these: ${Object.keys(grp.ids).length} ticked, I need`), stepper(grp.qty, n => setAnyQty(type, n))) : null;
     const rows = list.map(p => {
-      const on = !!picks.items[p.id];
-      const cb = el('input', { type: 'checkbox', 'aria-label': 'Add ' + p.name, onchange: e => setItem(p.id, e.target.checked ? 1 : 0) }); cb.checked = on;
+      const mode = modeOf(p), on = !!mode;
+      const cb = el('input', { type: 'checkbox', 'aria-label': 'Add ' + p.name, onchange: e => setMode(p, e.target.checked ? 'must' : '') }); cb.checked = on;
+      const pill = (m, label) => el('button', { class: 'xm-pill' + (mode === m ? ' on' : ''), onclick: e => { e.stopPropagation(); setMode(p, m); } }, label);
       const details = el('div', { class: 'xm-more', hidden: true }, [p.notes, p.date ? 'Checked ' + p.date : '', p.deal.kind === 'note' ? p.deal.text : ''].filter(Boolean).join('  \u00B7  ') || 'No extra notes.');
-      return el('div', { class: 'xm-prod' + (on ? ' on' : '') + (p.id === bestId ? ' best' : '') },
+      return el('div', { class: 'xm-prod' + (on ? ' on ' + mode : '') + (p.id === bestId ? ' best' : '') },
         el('i', { style: { background: colour(p.shop) } }), cb,
         el('div', { class: 'xm-pmain', onclick: () => { details.hidden = !details.hidden; } },
-          el('b', {}, p.name), el('small', {}, [p.shop, packText(p), p.section].filter(Boolean).join('  \u00B7  ')), dealChip(p), details),
+          el('b', {}, p.name), el('small', {}, [p.shop, packText(p), p.section].filter(Boolean).join('  \u00B7  ')), dealChip(p),
+          on ? el('div', { class: 'xm-pills' }, pill('must', 'Must have'), pill('any', 'Any of these')) : null, details),
         el('div', { class: 'xm-pprice' },
           el('b', {}, money(X.multi(p.deal) ? p.dealPrice : p.price)),
           X.multi(p.deal) ? el('small', {}, 'each, ' + (p.deal.kind === 'free' ? 'buy ' + p.deal.k : 'any ' + p.deal.k) + ' (' + money(p.price) + ' on its own)') : (p.was ? el('small', {}, 'was ' + money(p.was)) : null),
           p.dealUnit ? el('small', { class: 'xm-unit' }, unitText(p.dealUnit)) : null,
           p.id === bestId ? el('small', { class: 'xm-star' }, '\u2605 best value') : null));
     });
-    return el('div', {}, head, filterBar(true), list.length ? rows : el('div', { class: 'xm-empty' }, 'No products match those filters.'),
-      el('div', { class: 'meta' }, 'Multi-buy prices assume you buy the full offer. Tap a product for its notes.'));
+    return el('div', {}, head, anyRow, filterBar(true), list.length ? rows : el('div', { class: 'xm-empty' }, 'No products match those filters.'),
+      el('div', { class: 'meta' }, 'Tick a product, then choose: \u201CMust have\u201D always goes on your list; \u201CAny of these\u201D lets the app buy only the best one(s) of the options you tick. Tap a product for its notes.'));
   }
 
   // ------------------------------------------------------------------ My list
   function listView(plan) {
     if (!pickCount()) return el('div', { class: 'xm-empty' }, 'Nothing in your list yet.', el('div', { class: 'meta' }, 'In Browse, tick products you want, or press \u201CAdd type\u201D and let the app find the best place to buy it.'), el('button', { class: 'primary', onclick: () => go('browse') }, 'Go to Browse'));
-    const chosen = {};
-    if (plan) for (const s of plan.shops) for (const l of s.lines) if (l.viaType) (chosen[l.p.type] = chosen[l.p.type] || []).push(l);
+    const chosen = {}, chosenAny = {};
+    if (plan) for (const a of plan.assignments) { const [kind, ...t] = a.key.split(':'); const name = t.join(':'); ((kind === 'any' ? chosenAny : chosen)[name] = (kind === 'any' ? chosenAny : chosen)[name] || []).push(a.p); }
     const typeRows = Object.entries(picks.types).map(([t, q]) => el('div', { class: 'xm-li' },
       el('div', { class: 'xm-what' }, el('b', {}, t), el('small', {}, 'Best shop chosen by the app'),
-        (chosen[t] || []).map(l => el('small', { class: 'xm-bestline' }, `\u2192 ${l.p.name} at ${l.p.shop}`)),
+        (chosen[t] || []).map(p => el('small', { class: 'xm-bestline' }, `\u2192 ${p.name} at ${p.shop}`)),
         plan && plan.unfilled.includes(t) ? el('small', { class: 'error' }, 'No products found for this type any more') : null),
       stepper(q, n => setType(t, n))));
+    const anyRows = Object.entries(picks.any).map(([t, g]) => el('div', { class: 'xm-anygroup' },
+      el('div', { class: 'xm-li' }, el('div', { class: 'xm-what' }, el('b', {}, t), el('small', {}, `Buy ${g.qty} of these ${Object.keys(g.ids).length} option${Object.keys(g.ids).length === 1 ? '' : 's'}`)), stepper(g.qty, n => setAnyQty(t, n))),
+      Object.keys(g.ids).map(id => {
+        const p = byId(id), picked = (chosenAny[t] || []).includes(p);
+        return el('div', { class: 'xm-opt' + (picked ? ' picked' : '') }, el('i', { style: { background: p ? colour(p.shop) : '#555' } }),
+          el('div', { class: 'xm-what' }, el('b', {}, p ? p.name : 'No longer in the sheet'), p ? el('small', {}, [p.shop, packText(p), money(p.price)].join('  \u00B7  ')) : null, picked ? el('small', { class: 'xm-bestline' }, '\u2605 best choice right now') : null),
+          el('button', { 'aria-label': 'Remove option', onclick: () => { delete g.ids[id]; if (!Object.keys(g.ids).length) delete picks.any[t]; persistPicks(); render(); } }, '\u2715'));
+      })));
     const itemRows = Object.entries(picks.items).map(([id, q]) => {
       const p = byId(id);
       return el('div', { class: 'xm-li' }, el('i', { style: { background: p ? colour(p.shop) : '#555' } }),
@@ -183,9 +206,10 @@
     });
     return el('div', {},
       typeRows.length ? [el('h3', {}, 'Types (app chooses the best shop)'), typeRows] : null,
-      itemRows.length ? [el('h3', {}, 'Specific products'), itemRows] : null,
+      anyRows.length ? [el('h3', {}, 'Any of these (app picks the best)'), anyRows] : null,
+      itemRows.length ? [el('h3', {}, 'Must haves'), itemRows] : null,
       el('div', { class: 'xm-actions' }, el('button', { class: 'primary', onclick: () => go('plan') }, 'See my shopping plan'),
-        el('button', { onclick: () => { if (confirm('Clear everything in your list?')) { picks = { items: {}, types: {} }; bought = { ids: {} }; persistPicks(); save(BOUGHT, bought); render(); } } }, 'Clear list')));
+        el('button', { onclick: () => { if (confirm('Clear everything in your list?')) { picks = { items: {}, types: {}, any: {} }; bought = { ids: {} }; persistPicks(); save(BOUGHT, bought); render(); } } }, 'Clear list')));
   }
 
   // ------------------------------------------------------------------ Plan
@@ -206,7 +230,7 @@
           const free = l.paid === 0;
           return el('div', { class: 'xm-line' + (done ? ' done' : '') }, cb,
             el('div', { class: 'xm-what' }, el('b', {}, (l.qty > 1 ? l.qty + ' \u00D7 ' : '') + l.p.name),
-              el('small', {}, [packText(l.p), l.viaType ? 'best value for ' + l.p.type.toLowerCase() : ''].filter(Boolean).join('  \u00B7  ')), dealChip(l.p)),
+              el('small', {}, [packText(l.p), l.via.some(k => k.startsWith('any:')) ? 'best of your ' + l.p.type.toLowerCase() + ' options' : l.via.length ? 'best value for ' + l.p.type.toLowerCase() : ''].filter(Boolean).join('  \u00B7  ')), dealChip(l.p)),
             el('span', { class: 'xm-price' + (free ? ' good' : '') }, free ? 'FREE' : money(l.paid)));
         }),
         s.pools.map(pl => poolNote(pl)),
